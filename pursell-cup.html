@@ -196,6 +196,17 @@ var EVENT_ID = "barn-burner-2026";
 var PAR = [5,4,4,4,3,5,4,3,4, 5,4,4,4,4,3,4,3,5];
 var SI  = [15,9,13,1,7,17,11,5,3, 14,6,2,18,4,10,12,16,8];
 
+/* ---- course library ---------------------------------------------------
+   A session names the course it is played on, so an event can move between
+   layouts or play two in a day. PAR/SI above are the default course, and
+   remain the fallback for state written before courses existed — an event
+   that never names one behaves exactly as it did. Add a course by adding an
+   entry here (or, once the Setup editor lands, from the app). */
+var COURSES = {
+  farmlinks: { id:"farmlinks", name:"FarmLinks at Pursell Farms", par:PAR, si:SI }
+};
+var DEFAULT_COURSE = "farmlinks";
+
 var FORMATS = {
   scramble:   {label:"Scramble",          per:2, alloc:"lowhigh", lo:.35, hi:.15, note:"35% low + 15% high"},
   fourball:   {label:"Best Ball",         per:2, alloc:"player",  pct:1.00, note:"100% — each player"},
@@ -219,7 +230,8 @@ function buildSchedule(){
 }
 /* Session labels are derived, never stored — flipping a session's nine
    relabels it instead of stranding an old name on the wrong loop. */
-function nineName(s){ return s.nine==="back" ? "Back 9" : "Front 9" }
+/* Kept as the historical name; holeSetName handles every set shape. */
+function nineName(s){ return holeSetName(s) }
 function sessName(s){ return s.day.slice(0,3)+" "+nineName(s) }
 
 /* Pairings live at the day level: a group plays both nines together, so an edit
@@ -533,10 +545,24 @@ function touchResult(mid,r){
    receiving, but it will not overturn a hole he loses outright. */
 function halfStrokes(sess){ return !!sess && FORMATS[sess.format].alloc==="diff" }
 
+/* The hole set a session is played over. An explicit `holes` array is the
+   general form — 18 holes, a nine, a six-hole shootout, whatever the event
+   wants. `nine:"front"|"back"` is the original shorthand and still resolves,
+   so state written before this existed loads unchanged. */
 function holesOf(sess){
-  var out=[],start = sess.nine==="back"?10:1;
+  if(sess && Array.isArray(sess.holes) && sess.holes.length) return sess.holes.slice();
+  var out=[],start = (sess&&sess.nine==="back")?10:1;
   for(var i=0;i<9;i++) out.push(start+i);
   return out;
+}
+/* Name a hole set for display. Front and back nines keep their familiar
+   labels; anything else is described by its extent. */
+function holeSetName(sess){
+  var hs=holesOf(sess);
+  if(hs.length===18) return "18 holes";
+  if(hs.length===9 && hs[0]===1)  return "Front 9";
+  if(hs.length===9 && hs[0]===10) return "Back 9";
+  return hs.length+" holes from "+hs[0];
 }
 /* The holes in the order this group actually plays them. On a shotgun a group
    tees off somewhere other than the low hole of its nine, and match play counts
@@ -555,6 +581,46 @@ function playOrder(sess,match){
 /* A session that has already been played keeps the card it was played under
    (sess.si), so correcting the stroke index never rewrites a finished result.
    Everything else follows the live card. See SI_PLAYED / migrateCourse(). */
+/* The course a session is played on. Looked up in the event's own library
+   first so a course added during an event travels to other phones, then in
+   the built-in library, then — for state predating courses — the single
+   course stored flat on the event. */
+function courseOf(sess){
+  var id = sess && sess.courseId;
+  if(id){
+    var mine = S.courses && S.courses[id];
+    if(mine) return mine;
+    if(COURSES[id]) return COURSES[id];
+  }
+  return { id:"(event)", name:S.course, par:S.par||PAR, si:S.si||SI };
+}
+function parOf(sess,hole){ return (courseOf(sess).par||PAR)[hole-1]; }
+
+/* The allowance a session plays off. FORMATS carries the house default for
+   each format; a session may override it, which is what makes the app event
+   agnostic — two events can run the same format at different percentages
+   without touching code. The allocation *shape* (lowhigh / player / diff) is
+   a property of the format and is never overridden. */
+function allowanceOf(sess){
+  var F=FORMATS[sess&&sess.format] || FORMATS.singles;
+  var a=sess && sess.allowance;
+  if(!a) return F;
+  return { alloc:F.alloc,
+           lo:  a.lo  != null ? a.lo  : F.lo,
+           hi:  a.hi  != null ? a.hi  : F.hi,
+           pct: a.pct != null ? a.pct : F.pct };
+}
+/* Human label for whatever allowance a session is actually using. */
+function allowanceNote(sess){
+  var F=FORMATS[sess&&sess.format]; if(!F) return "";
+  var A=allowanceOf(sess);
+  if(!sess || !sess.allowance) return F.note;
+  var p=function(x){ return Math.round(x*100)+"%" };
+  if(F.alloc==="lowhigh") return p(A.lo)+" low + "+p(A.hi)+" high";
+  if(F.alloc==="diff")    return p(A.pct)+" of the difference";
+  return p(A.pct)+" — each player";
+}
+
 function siOf(sess){
   if(!sess) return S.si;
   if(sess.si) return sess.si;
@@ -569,7 +635,7 @@ function siOf(sess){
      definition, which is why the default reads as a match. */
   if((S.eventId||SI_PLAYED_EVENT)===SI_PLAYED_EVENT &&
      SI_PLAYED_SESSIONS.indexOf(sess.id)>=0) return SI_PLAYED;
-  return S.si;
+  return courseOf(sess).si;
 }
 function ranksOf(sess){
   var si=siOf(sess);
@@ -593,22 +659,27 @@ function round(x){return Math.round(x)}
 
 /* Playing strokes for a match. 9-hole => half the course handicap first. */
 function allocation(match,sess){
-  var F=FORMATS[sess.format];
+  var F=FORMATS[sess.format], A2=allowanceOf(sess);
   var A=(match.aIds||[]).filter(player), B=(match.bIds||[]).filter(player);
   if(!A.length||!B.length) return {kind:"none",strokes:{},side:null,count:0};
-  var half=function(id){return chOf(id)/2};
+  /* Course handicaps are 18-hole numbers, so scale them to the hole set being
+     played: half for a nine, all of it for a full round, a third for a
+     six-hole shootout. This used to be a hardcoded /2, which silently halved
+     everyone's strokes on an 18-hole session. */
+  var frac = holesOf(sess).length / 18;
+  var part = function(id){ return chOf(id)*frac };
 
   if(F.alloc==="player"){
-    var all=A.concat(B).map(function(id){return {id:id,raw:half(id)*F.pct}});
+    var all=A.concat(B).map(function(id){return {id:id,raw:part(id)*A2.pct}});
     var low=Math.min.apply(null,all.map(function(x){return x.raw}));
     var st={};
     all.forEach(function(x){st[x.id]=round(x.raw-low)});
     return {kind:"player",strokes:st,side:null,count:0};
   }
   function teamCH(ids){
-    var v=ids.map(half).sort(function(x,y){return x-y});
-    if(F.alloc==="diff") return v[0];
-    return F.lo*v[0] + F.hi*(v.length>1?v[1]:v[0]);
+    var v=ids.map(part).sort(function(x,y){return x-y});
+    if(F.alloc==="diff") return v[0]*A2.pct;
+    return A2.lo*v[0] + A2.hi*(v.length>1?v[1]:v[0]);
   }
   var ta=teamCH(A), tb=teamCH(B), gap=Math.abs(ta-tb);
   /* Singles keep the half. Every other format weights the two handicaps and
@@ -619,10 +690,19 @@ function allocation(match,sess){
 /* Whole strokes spread hardest-hole-first as always. A trailing half goes on the
    hardest hole that is not already picking up an extra whole one, so 1½ is a
    full stroke on the toughest hole and a half on the next. */
+/* Spread n strokes over a hole set, hardest first. The set size comes from
+   `ranks` rather than a hardcoded 9, so an 18-hole session allocates over 18
+   and a six-hole shootout over 6. ranks is 1..k for a k-hole set. */
+function rankCount(ranks){
+  var k=0;
+  for(var x in ranks) if(Object.prototype.hasOwnProperty.call(ranks,x)) k++;
+  return k||9;
+}
 function strokesOnHole(n,hole,ranks){
   if(!n||n<=0) return 0;
-  var whole=Math.floor(n), extra=whole%9;
-  var got=Math.floor(whole/9) + (ranks[hole] <= extra ? 1 : 0);
+  var k=rankCount(ranks);
+  var whole=Math.floor(n), extra=whole%k;
+  var got=Math.floor(whole/k) + (ranks[hole] <= extra ? 1 : 0);
   if(n-whole >= 0.5 && ranks[hole] === extra+1) got += 0.5;
   return got;
 }
@@ -677,10 +757,10 @@ function evalMatch(match,sess){
     if(!w) continue;
     played++; last=h; idx=i+1;
     if(w==="A")a++; else if(w==="B")b++;
-    var diff=Math.abs(a-b), rem=9-(i+1);
+    var diff=Math.abs(a-b), rem=hs.length-(i+1);
     if(diff>rem){closed=true;dAt=diff;rAt=rem;break}
   }
-  var lead=a-b, done=closed||(played>0&&idx===9), label, pa=0,pb=0;
+  var lead=a-b, done=closed||(played>0&&idx===hs.length), label, pa=0,pb=0;
   if(closed){ label = rAt>0 ? dAt+"&"+rAt : dAt+" UP"; if(lead>0)pa=1;else pb=1; }
   else if(done&&lead===0){ label="Halved"; pa=.5;pb=.5; }
   else if(done){ label=Math.abs(lead)+" UP"; if(lead>0)pa=1;else pb=1; }
@@ -961,7 +1041,7 @@ function renderBoard(){
       html+='<button class="card" style="width:100%;text-align:left;display:block" data-sess="'+s.id+'">'+
         '<div class="sec-h" style="margin-bottom:9px"><div>'+
           '<h3 style="font-size:16px">'+esc(F.label)+'</h3>'+
-          '<div class="eyebrow" style="margin-top:3px">'+esc(nineName(s))+' · '+esc(F.note)+'</div></div>'+
+          '<div class="eyebrow" style="margin-top:3px">'+esc(nineName(s))+' · '+esc(allowanceNote(s))+'</div></div>'+
         '<div class="num" style="font-size:21px;white-space:nowrap">'+
           '<span style="color:var(--a)">'+pts(a)+'</span>'+
           '<span style="color:var(--ink-3)">–</span>'+
@@ -1001,7 +1081,7 @@ function renderMatches(){
       return '<button class="btn" data-tab="'+x.id+'" style="flex:0 0 auto;min-height:42px;padding:0 13px;font-size:13px;'+
         (on?"background:var(--ink);color:var(--ground);border-color:var(--ink)":"")+'">'+esc(sessName(x))+'</button>';
     }).join("")+'</div>'+
-    '<div class="banner banner-info"><strong>'+esc(F.label)+'</strong> · '+esc(nineName(s))+' · '+esc(F.note)+
+    '<div class="banner banner-info"><strong>'+esc(F.label)+'</strong> · '+esc(nineName(s))+' · '+esc(allowanceNote(s))+
       ' · handicaps halved for nine holes</div>'+
     '<section class="sec">'+s.matches.map(function(m){
       return mrowHTML(m,s,evalMatch(m,s))}).join("")+'</section>';
@@ -1024,7 +1104,7 @@ function renderMatch(){
   if(curHole==null||hs.indexOf(curHole)<0){
     /* land on the hole after the last one scored, in play order */
     var li = e.last ? hs.indexOf(e.last) : -1;
-    curHole = li>=0 ? hs[Math.min(8,li+1)] : hs[0];
+    curHole = li>=0 ? hs[Math.min(hs.length-1,li+1)] : hs[0];
   }
   var h=curHole;
 
@@ -1054,13 +1134,13 @@ function renderMatch(){
     var c = w==="A"?"var(--a)":w==="B"?"var(--b)":w==="H"?"var(--halve)":"var(--line-hi)";
     return '<button class="hchip" data-hole="'+x+'" aria-current="'+(x===h)+'">'+
       '<span class="num n">'+x+'</span><span class="dot" style="background:'+c+'"></span>'+
-      '<span class="par">PAR '+S.par[x-1]+'</span></button>';
+      '<span class="par">PAR '+parOf(s,x)+'</span></button>';
   }).join("")+'</div>';
 
   /* entry */
   html+='<div class="card"><div class="sec-h" style="margin-bottom:12px">'+
     '<h2 style="font-size:19px">Hole '+h+'</h2>'+
-    '<span class="eyebrow">Par '+S.par[h-1]+' · SI '+siOf(s)[h-1]+' · #'+e.ranks[h]+' on this nine</span></div>';
+    '<span class="eyebrow">Par '+parOf(s,h)+' · SI '+siOf(s)[h-1]+' · #'+e.ranks[h]+' of '+hs.length+'</span></div>';
 
   if(LOCKED){
     html+=holeRecap(m,s,e,h,res);
@@ -1084,10 +1164,10 @@ function renderMatch(){
   html+='<div class="sec-h" style="margin-top:14px;gap:8px">'+
     '<button class="btn" id="prev" style="min-height:44px"'+(hs.indexOf(h)===0?" disabled":"")+'>Prev</button>'+
     (LOCKED
-      ? '<span class="eyebrow">'+(hs.indexOf(h)+1)+' of 9</span>'
+      ? '<span class="eyebrow">'+(hs.indexOf(h)+1)+' of '+hs.length+'</span>'
       : '<button class="eyebrow" id="mode" style="text-decoration:underline;min-height:44px;padding:0 4px">'+
           (mode==="tap"?"Enter scores":"Tap winner")+'</button>')+
-    '<button class="btn btn-solid" id="next" style="min-height:44px"'+(hs.indexOf(h)===8?" disabled":"")+'>Next</button>'+
+    '<button class="btn btn-solid" id="next" style="min-height:44px"'+(hs.indexOf(h)===hs.length-1?" disabled":"")+'>Next</button>'+
     '</div></div>';
 
   if(!LOCKED) html+= driver==="artifact" ?
@@ -1315,7 +1395,7 @@ function boardDump(){
     si:S.si, par:S.par,
     p:(S.players||[]).map(function(p){ return [p.name, Number(p.ch)||0, p.team] }),
     s:(S.sessions||[]).map(function(s){
-      var st=s.nine==="back"?10:1;
+      var hset=holesOf(s);
       var o={ id:s.id, d:s.day, f:s.format, n:s.nine };
       if(s.si) o.si=s.si;
       o.m=(s.matches||[]).map(function(m){
@@ -1325,13 +1405,13 @@ function boardDump(){
         var res=(S.results||{})[m.id];
         if(res){
           if(res.holes){
-            var r=""; for(var k=0;k<9;k++){ r += res.holes[st+k] || "-" }
+            var r=""; for(var k=0;k<hset.length;k++){ r += res.holes[hset[k]] || "-" }
             if(/[ABH]/.test(r)) e.r=r;
           }
           if(res.scores){
             var sc={};
-            for(var k2=0;k2<9;k2++){
-              var h=st+k2, row=res.scores[h]; if(!row) continue;
+            for(var k2=0;k2<hset.length;k2++){
+              var h=hset[k2], row=res.scores[h]; if(!row) continue;
               var cell={};
               for(var key in row){
                 if(!Object.prototype.hasOwnProperty.call(row,key)) continue;
@@ -1481,7 +1561,7 @@ function wire(root){
   var prev=root.querySelector("#prev"); if(prev)prev.onclick=function(){var f=findMatch(openId),hs=playOrder(f.s,f.m);
     curHole=hs[Math.max(0,hs.indexOf(curHole)-1)];render()};
   var next=root.querySelector("#next"); if(next)next.onclick=function(){var f=findMatch(openId),hs=playOrder(f.s,f.m);
-    curHole=hs[Math.min(8,hs.indexOf(curHole)+1)];render()};
+    curHole=hs[Math.min(hs.length-1,hs.indexOf(curHole)+1)];render()};
 
   on("[data-tap]","click",function(){
     var v=this.getAttribute("data-tap"), r=S.results[openId]||{holes:{},scores:{}};

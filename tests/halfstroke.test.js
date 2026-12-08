@@ -20,16 +20,13 @@ const rx = n => new RegExp("var\\s+" + n + "\\s*=\\s*\\[([^\\]]+)\\]");
 const arr = n => src.match(rx(n))[1].split(",").map(x => Number(x.trim()));
 const strs = n => src.match(rx(n))[1].split(",").map(x => x.trim().replace(/^["']|["']$/g, ""));
 
-const FORMATS_SRC = src.match(/var FORMATS = \{[\s\S]*?\n\};/)[0];
-const names = ["halfStrokes","strokeText","siOf","holesOf","playOrder","ranksOf",
-  "player","chOf","round","allocation","strokesOnHole","sideStrokes","pStrokes",
-  "holeWinner","evalMatch"];
-const ENV = new Function("S","SI_PLAYED","SI_PLAYED_SESSIONS","SI_PLAYED_EVENT",
-  FORMATS_SRC + "\n" + names.map(extract).join("\n") + "\nreturn {" + names.join(",") + "};");
+/* The engine surface is defined once, in tools/engine.js. Listing the
+   functions here meant every new helper in the app broke this suite with a
+   ReferenceError that had nothing to do with what it tests. */
 
 let players = [];
 const S = { si: arr("SI"), par: arr("PAR"), players, results: {} };
-const E = ENV(S, arr("SI_PLAYED"), strs("SI_PLAYED_SESSIONS"), ENG.constString("SI_PLAYED_EVENT", src));
+const E = ENG.loadEngine(S);
 
 let pass = 0, fail = 0;
 const eq = (l, g, w) => {

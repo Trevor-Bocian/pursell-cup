@@ -43,13 +43,10 @@ const merge = new Function(
   "\nreturn mergeState;")();
 
 // ranksOf now routes through siOf, which consults SI_PLAYED_SESSIONS.
-const engine = body => new Function(
-  "S", "SI_PLAYED", "SI_PLAYED_SESSIONS", "SI_PLAYED_EVENT", "sess",
-  extract("siOf") + "\n" + extract("holesOf") + "\n" + extract("ranksOf") + "\n" + body);
-const ranksOf = (S, sess) =>
-  engine("return ranksOf(sess);")(S, SI_PLAYED, SI_PLAYED_SESSIONS, SI_PLAYED_EVENT, sess);
-const siOf = (S, sess) =>
-  engine("return siOf(sess);")(S, SI_PLAYED, SI_PLAYED_SESSIONS, SI_PLAYED_EVENT, sess);
+/* Both come from the shared loader, which extracts the whole engine surface
+   itself - so adding a helper to the app cannot break this suite. */
+const ranksOf = (S, sess) => ENG.loadEngine(S).ranksOf(sess);
+const siOf    = (S, sess) => ENG.loadEngine(S).siOf(sess);
 
 let pass = 0, fail = 0;
 const eq = (l, g, w) => {

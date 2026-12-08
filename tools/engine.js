@@ -18,8 +18,10 @@ const APP = path.join(__dirname, "..", "pursell-cup.html");
 /* Constants and functions the scoring path needs. Ordering does not matter -
    function declarations hoist, and the vars are all initialised before any
    call happens. */
-const VARS = ["FORMATS", "PAR", "SI", "SI_PLAYED", "SI_PLAYED_SESSIONS", "SI_PLAYED_EVENT"];
-const FNS = ["round", "halfStrokes", "holesOf", "playOrder", "siOf", "ranksOf",
+const VARS = ["FORMATS", "PAR", "SI", "COURSES", "DEFAULT_COURSE",
+              "SI_PLAYED", "SI_PLAYED_SESSIONS", "SI_PLAYED_EVENT"];
+const FNS = ["round", "halfStrokes", "holesOf", "holeSetName", "courseOf", "parOf",
+             "allowanceOf", "allowanceNote", "rankCount", "playOrder", "siOf", "ranksOf",
              "player", "chOf", "nameOf", "sideNames", "allocation", "strokesOnHole",
              "strokeText", "pStrokes", "sideStrokes", "holeWinner", "evalMatch",
              "pts", "nineName", "sessName"];
@@ -105,10 +107,20 @@ function normalise(raw, overrides) {
       b: { name: o.teamB || meta.teams.b.name }
     },
     si: meta.si, par: meta.par,
+    /* The event's own course library, and the event id that scopes anything
+       measured for one edition of the trip. Both are optional: an event with a
+       single course stores it flat as si/par, which is what 2026 did. */
+    courses: raw.courses || meta.courses || undefined,
+    eventId: meta.eventId || undefined,
     courseV: meta.courseV, rosterV: meta.rosterV, cfgAt: meta.cfgAt,
     players: ordered(raw.players),
     sessions: ordered(raw.sessions).map(s => ({
-      id: s.id, day: s.day, format: s.format, nine: s.nine,
+      id: s.id, day: s.day, name: s.name || undefined, format: s.format,
+      /* nine is the original shorthand; holes is the general form. Keep
+         whichever the source had so holesOf() resolves the same way. */
+      nine: s.nine, holes: Array.isArray(s.holes) && s.holes.length ? s.holes.slice() : undefined,
+      courseId: s.courseId || undefined,
+      allowance: s.allowance || undefined,
       si: s.si || undefined, at: s.at,
       matches: ordered(s.matches).map(m => ({
         id: m.id, aIds: m.aIds || [], bIds: m.bIds || [],

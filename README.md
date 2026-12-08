@@ -42,6 +42,47 @@ that bug; they now share one. It still does not track regex literals, so a
 regex containing an unbalanced quote inside an extracted function will defeat
 it — `tests/tooling.test.js` pins the behaviour that is covered.
 
+## The data model
+
+Three things used to be hardcoded and are now data. Nothing about the 2026
+record changed — the original shorthand resolves identically, and
+`tests/agnostic.test.js` asserts that in both directions.
+
+**Hole sets.** A session carries `holes: [...]` — any set, in play order.
+`nine: "front" | "back"` is the original shorthand and still works. Closeout
+math, stroke spreading, hole navigation and the export all take their length
+from the set rather than assuming nine.
+
+**Handicap scaling.** Course handicaps are 18-hole numbers, so `allocation()`
+scales them by `holes.length / 18`. This was a hardcoded `/2`, which would
+have silently handed out half the strokes on an 18-hole session — the single
+most likely way to get a future event wrong.
+
+**Allowances.** `FORMATS` holds the house default; a session may override it
+with `allowance: { pct }` or `{ lo, hi }`. The allocation *shape*
+(`lowhigh` / `player` / `diff`) belongs to the format and is never
+overridable. `allowanceNote()` labels whatever is actually in force, so the UI
+stops claiming the default when a session has overridden it.
+
+**Courses.** `COURSES` is a library; a session names one with `courseId`, and
+`S.courses` lets a course added during an event travel to other phones. An
+event with a single course stores it flat as `si`/`par`, which is what 2026
+did, and that still resolves. An unknown `courseId` falls back to the event
+card rather than throwing.
+
+```js
+// a two-course day, 18 holes each, best ball at the USGA number
+{ id:"s1", day:"Saturday", format:"fourball", courseId:"home",
+  holes:[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18],
+  allowance:{ pct:0.90 }, matches:[...] }
+```
+
+### Still event-specific
+
+Setup still edits a single flat card rather than the course library, and the
+roster and schedule are constants in the file. Those are UI work, not model
+work — the model underneath is general.
+
 ## Running it again for another event
 
 Change `EVENT_ID` near the top of the script. Anything scoped to one edition of
