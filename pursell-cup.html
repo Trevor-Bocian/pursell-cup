@@ -188,6 +188,10 @@ var ROOT = "pursellCup2026";
    the artifact publish path staying available. Set false to reopen it. */
 var LOCKED = true;
 
+/* Identifies this event. Anything scoped to one edition of the trip keys off
+   it, so forking this file for next year is a one-line change. */
+var EVENT_ID = "barn-burner-2026";
+
 /* ================= course: FarmLinks at Pursell Farms ================= */
 var PAR = [5,4,4,4,3,5,4,3,4, 5,4,4,4,4,3,4,3,5];
 var SI  = [15,9,13,1,7,17,11,5,3, 14,6,2,18,4,10,12,16,8];
@@ -302,9 +306,13 @@ var COURSE_V=2;
    empty board would pin nothing. Constants make every phone agree. */
 var SI_PLAYED = [15,9,13,1,7,17,11,5,3, 14,6,2,18,4,10,12,8,16];
 var SI_PLAYED_SESSIONS = ["s1","s2"];   /* Thursday */
+/* Which event that pin belongs to. Session ids repeat across events, so the
+   pin has to be scoped or it travels. Change EVENT_ID when forking this file
+   for a new event and the 2026 pin stops applying on its own. */
+var SI_PLAYED_EVENT = "barn-burner-2026";
 function freshState(){
   return {
-    v:2, rosterV:ROSTER_V, courseV:COURSE_V, event:"Barn Burner", course:"FarmLinks at Pursell Farms",
+    v:2, eventId:EVENT_ID, rosterV:ROSTER_V, courseV:COURSE_V, event:"Barn Burner", course:"FarmLinks at Pursell Farms",
     teams:{a:{name:"Trevor"},b:{name:"Andrew"}},
     players:ROSTER.map(function(r){
       return {id:uid(),name:r[0],idx:r[1],ch:r[2],team:r[3],tee:r[4],at:Date.now()};
@@ -334,16 +342,26 @@ function migrateRoster(){
    SI or PAR changes and every cached copy gets overwritten from the card. */
 function migrateCourse(){
   if((S.courseV||1) >= COURSE_V) return;
-  var was=(S.si||[]).join(",");
-  /* Pin the already-played sessions before moving the live card, so their
-     finished holes keep resolving exactly as they did when they were scored. */
+  var old=(S.si||SI).slice(), was=old.join(",");
+  /* Pin every session that already has a recorded hole to the card it was
+     played under, so correcting the index never rewrites a finished result.
+     Keyed on "this session has scores" rather than a hardcoded list of ids:
+     ids repeat across events, so a list carries one event's pin into the
+     next. A session with nothing recorded needs no pin — it has not been
+     resolved against any card yet. */
   (S.sessions||[]).forEach(function(s){
-    if(!s.si && SI_PLAYED_SESSIONS.indexOf(s.id)>=0) s.si=SI_PLAYED.slice();
+    if(s.si) return;
+    var played=(s.matches||[]).some(function(m){
+      var r=S.results[m.id];
+      return !!r && ((r.holes && Object.keys(r.holes).length>0) ||
+                     (r.scores && Object.keys(r.scores).length>0));
+    });
+    if(played) s.si=old;
   });
   S.si=SI.slice(); S.par=PAR.slice();
   S.courseV=COURSE_V; S.cfgAt=Date.now(); saveLocal();
   if(was && was!==SI.join(",")) setTimeout(function(){
-    toast("Stroke index corrected for Friday and Saturday. Thursday is unchanged.")},600);
+    toast("Stroke index corrected. Sessions already played keep the old card.")},600);
 }
 
 /* ================= state + persistence ================= */
@@ -540,11 +558,17 @@ function playOrder(sess,match){
 function siOf(sess){
   if(!sess) return S.si;
   if(sess.si) return sess.si;
-  /* Not just the stored pin: sessions merge per-entity by stamp, so a phone
-     still on the old build can push a copy of s2/s4 with no pin on it and
-     strip one that was already set. The constant makes a played session
-     resolve the same way on any phone running this build, synced or not. */
-  if(SI_PLAYED_SESSIONS.indexOf(sess.id)>=0) return SI_PLAYED;
+  /* Constant fallback, gated on the event. Sessions merge per-entity by stamp,
+     so a phone on an older build can push a copy of a played session carrying
+     no pin and strip one that was already set; the constant restores it.
+     The gate matters: session ids are regenerated identically for every event
+     (buildSchedule always emits s1..s6), so ungated this handed the 2026
+     pre-correction card to any FUTURE event's Thursday — holes 17 and 18
+     swapped, with nothing to signal it. A pin belongs to the event it was
+     measured for. State written before eventId existed is the 2026 event by
+     definition, which is why the default reads as a match. */
+  if((S.eventId||SI_PLAYED_EVENT)===SI_PLAYED_EVENT &&
+     SI_PLAYED_SESSIONS.indexOf(sess.id)>=0) return SI_PLAYED;
   return S.si;
 }
 function ranksOf(sess){

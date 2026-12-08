@@ -13,7 +13,76 @@ Single self-contained HTML file. No build step, no dependencies, no framework.
 > `"local"` so no sync driver runs at all. The board renders entirely from the
 > state embedded in the file, so it needs neither Firebase nor the artifact
 > publish path. The final result is also archived in `archive/`.
-> Set `LOCKED = false` to reopen it for another event.
+> Set `LOCKED = false` to reopen it for another event, and change `EVENT_ID`.
+
+---
+
+## Tooling
+
+No dependencies. Everything runs on plain Node.
+
+```
+node tools/run-tests.js              every suite (add -v to stream, or a name to filter)
+node tools/analyze.js                post-event analysis -> archive/*-analysis.md
+node tools/archive.js <src.json>     rebuild the record from an export or from itself
+node tools/splice-state.js <src>     build a publishable file carrying real state
+node tools/inspect-live.js <file>    audit a live artifact or a pre-publish build
+```
+
+`tools/engine.js` is the shared piece. The app is one self-contained HTML file
+with no module boundary, so the tools lift its scoring functions out by source
+text and run them in a closure that sees state as `S` — exactly as the browser
+does. Tools therefore follow the app's math instead of reimplementing it.
+
+Its brace matcher skips strings **and comments**. That is not polish: an
+ordinary apostrophe in prose (`the event's pin`) opens a phantom string if
+comments are scanned as code, and the scanner then swallows everything to the
+next quote. Six test files each carried their own copy of this extractor with
+that bug; they now share one. It still does not track regex literals, so a
+regex containing an unbalanced quote inside an extracted function will defeat
+it — `tests/tooling.test.js` pins the behaviour that is covered.
+
+## Running it again for another event
+
+Change `EVENT_ID` near the top of the script. Anything scoped to one edition of
+the trip keys off it.
+
+That matters because of a bug worth knowing about. `buildSchedule()` emits
+session ids `s1`..`s6` for every event, and the stroke-index pin used to match
+on those bare ids — so the 2026 pre-correction card was handed to **any future
+event's Thursday**, swapping holes 17 and 18 with nothing to signal it. Two
+changes fixed it:
+
+- `siOf()`'s constant fallback is gated on `SI_PLAYED_EVENT`. State written
+  before `eventId` existed is the 2026 event by definition, so the archive is
+  unaffected.
+- `migrateCourse()` pins on *this session has a recorded hole* rather than on a
+  list of ids, which is event-agnostic and the correct rule anyway.
+
+The 2026 pin also lives in that event's stored state now, so the record stands
+on its own data rather than on a constant. Regenerating the archive from the
+raw Firebase export drops it (the export stores `si:false`), which
+`tests/tooling.test.js` guards against.
+
+## What the 2026 data says
+
+`archive/2026-barn-burner-analysis.md`, from `tools/analyze.js`.
+
+**The allowances worked.** Across every format the side receiving shots took
+exactly half the points in play (17 of 34). Handicap did not predict points
+(r = -0.17, p ≈ 0.46, n = 20). This contradicts the pre-event worry that the
+wide spread plus best ball at 100% would let the high handicaps run away with
+it — Nathan Abner topping the scoring off 29 was an individual performance, not
+a broken allowance.
+
+**No individual format's allowance is answerable yet.** Five matches per team
+format is three or four points of signal, and the 95% interval on a proportion
+that small spans most of the range. Singles is the exception at 18 matches, and
+it came out dead level. Keep every allowance as it is and pool next year's data.
+
+The card's stroke index broadly matches what played hard (rho = 0.61, singles
+only). Note the sampling bias: match play stops recording at closeout, so holes
+late in a group's rotation are scored only in the matches still alive.
 
 ---
 

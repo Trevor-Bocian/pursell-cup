@@ -9,7 +9,7 @@ FarmLinks at Pursell Farms
 | **Trevor** | **20** |
 | **Andrew** | **20** |
 
-**Tied** at 20 apiece.
+**Tied** at 20 apiece — neither side reaching the 20½ needed.
 
 40 of 40 matches decided.
 
@@ -122,5 +122,5 @@ FarmLinks at Pursell Farms
 
 ---
 
-Recomputed from the Firebase export with the engine in `pursell-cup.html`.
-Raw state: `2026-barn-burner.json`.
+Recomputed from `2026-barn-burner.json` with the engine in `pursell-cup.html`.
+Raw state: `2026-barn-burner.json`. Analysis: `2026-barn-burner-analysis.md`.

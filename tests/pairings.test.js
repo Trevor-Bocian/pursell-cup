@@ -8,24 +8,12 @@
 const fs = require("fs");
 const path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "pursell-cup.html"), "utf8");
+const ENG = require("../tools/engine");  // one comment-aware extractor, shared
 
 const clean = src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
                  .replace(/^([^\n"'`]*?)\/\/[^\n]*/gm,
                           (m, pre) => pre + " ".repeat(m.length - pre.length));
-function extract(name) {
-  const s = clean, start = s.indexOf("function " + name + "(");
-  if (start < 0) throw new Error("not found in source: " + name);
-  let i = s.indexOf("{", start), depth = 0, inS = null, esc = false;
-  for (let j = i; j < s.length; j++) {
-    const c = s[j];
-    if (esc) { esc = false; continue; }
-    if (inS) { if (c === "\\") esc = true; else if (c === inS) inS = null; continue; }
-    if (c === '"' || c === "'") { inS = c; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") { depth--; if (!depth) return s.slice(start, j + 1); }
-  }
-  throw new Error("unbalanced: " + name);
-}
+const extract = (n) => ENG.extractFn(n, src);
 const strs = n => src.match(new RegExp("var\\s+" + n + "\\s*=\\s*\\[([^\\]]+)\\]"))[1]
   .split(",").map(x => x.trim().replace(/^["']|["']$/g, ""));
 

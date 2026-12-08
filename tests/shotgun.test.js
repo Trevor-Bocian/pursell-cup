@@ -6,6 +6,7 @@
 const fs = require("fs");
 const path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "pursell-cup.html"), "utf8");
+const ENG = require("../tools/engine");  // one comment-aware extractor, shared
 
 // Comments are blanked before brace-matching: an apostrophe inside one
 // ("don't invent a fresh edit time") otherwise reads as an opening quote and
@@ -13,21 +14,7 @@ const src = fs.readFileSync(path.join(__dirname, "..", "pursell-cup.html"), "utf
 const clean = src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
                  .replace(/^([^\n"'`]*?)\/\/[^\n]*/gm,
                           (m, pre) => pre + " ".repeat(m.length - pre.length));
-function extract(name) {
-  const src = clean;
-  const start = src.indexOf("function " + name + "(");
-  if (start < 0) throw new Error("not found in source: " + name);
-  let i = src.indexOf("{", start), depth = 0, inS = null, esc = false;
-  for (let j = i; j < src.length; j++) {
-    const c = src[j];
-    if (esc) { esc = false; continue; }
-    if (inS) { if (c === "\\") esc = true; else if (c === inS) inS = null; continue; }
-    if (c === '"' || c === "'") { inS = c; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") { depth--; if (!depth) return src.slice(start, j + 1); }
-  }
-  throw new Error("unbalanced: " + name);
-}
+const extract = (n) => ENG.extractFn(n, src);
 const rx = n => new RegExp("var\\s+" + n + "\\s*=\\s*\\[([^\\]]+)\\]");
 const arr = n => src.match(rx(n))[1].split(",").map(s => Number(s.trim()));
 const strs = n => src.match(rx(n))[1].split(",").map(s => s.trim().replace(/^["']|["']$/g, ""));
@@ -36,7 +23,7 @@ const FORMATS_SRC = src.match(/var FORMATS = \{[\s\S]*?\n\};/)[0];
 const names = ["halfStrokes","siOf","holesOf","playOrder","ranksOf",
   "player","chOf","round","allocation","strokesOnHole","sideStrokes","pStrokes",
   "holeWinner","evalMatch"];
-const ENV = new Function("S","SI_PLAYED","SI_PLAYED_SESSIONS",
+const ENV = new Function("S","SI_PLAYED","SI_PLAYED_SESSIONS","SI_PLAYED_EVENT",
   FORMATS_SRC + "\n" + names.map(extract).join("\n") + "\nreturn {" + names.join(",") + "};");
 
 const players = [
@@ -44,7 +31,7 @@ const players = [
   { id:"b1", name:"B One", ch:10, team:"b" }
 ];
 const S = { si: arr("SI"), par: arr("PAR"), players, results: {} };
-const E = ENV(S, arr("SI_PLAYED"), strs("SI_PLAYED_SESSIONS"));
+const E = ENV(S, arr("SI_PLAYED"), strs("SI_PLAYED_SESSIONS"), ENG.constString("SI_PLAYED_EVENT", src));
 
 let pass = 0, fail = 0;
 const eq = (l, g, w) => {
@@ -129,7 +116,7 @@ console.log("\n=== strokes never move ===");
   const hi = [{ id:"a1", name:"A One", ch:10, team:"a" },
               { id:"b1", name:"B One", ch:29, team:"b" }];
   const S2 = { si: arr("SI"), par: arr("PAR"), players: hi, results: {} };
-  const E2 = ENV(S2, arr("SI_PLAYED"), strs("SI_PLAYED_SESSIONS"));
+  const E2 = ENV(S2, arr("SI_PLAYED"), strs("SI_PLAYED_SESSIONS"), ENG.constString("SI_PLAYED_EVENT", src));
   const ranks = E2.ranksOf(back);
   const base = E2.allocation(M(), back);
   [12, 14, 18].forEach(st => {

@@ -3,21 +3,9 @@
 const fs = require("fs");
 const path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "pursell-cup.html"), "utf8");
+const ENG = require("../tools/engine");  // one comment-aware extractor, shared
 
-function extract(name) {
-  const start = src.indexOf("function " + name + "(");
-  if (start < 0) throw new Error("not found in source: " + name);
-  let i = src.indexOf("{", start), depth = 0, inS = null, esc = false;
-  for (let j = i; j < src.length; j++) {
-    const c = src[j];
-    if (esc) { esc = false; continue; }
-    if (inS) { if (c === "\\") esc = true; else if (c === inS) inS = null; continue; }
-    if (c === '"' || c === "'") { inS = c; continue; }
-    if (c === "{") depth++;
-    else if (c === "}") { depth--; if (!depth) return src.slice(start, j + 1); }
-  }
-  throw new Error("unbalanced: " + name);
-}
+const extract = (n) => ENG.extractFn(n, src);
 const names = ["stamp", "byId", "newer", "stampMissing", "mergeResults", "mergeState"];
 const sandbox = {};
 new Function(names.map(extract).join("\n") + "\nreturn {" + names.join(",") + "};")
